@@ -115,7 +115,7 @@ let ac,src,buf={};
 try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
 function ctx(){ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume();return ac}
 const load=f=>buf[f]||(buf[f]=fetch('audio/'+f+'.mp3').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new Promise((y,n)=>ctx().decodeAudioData(b,y,n))).catch(e=>{delete buf[f];throw e}));
-let tok=0,extra=[];function halt(){try{src&&src.stop()}catch(e){}src=null;extra.forEach(x=>{try{x.stop()}catch(e){}});extra=[]}let micCancel=null;function stop(){tok++;halt();if(micCancel)micCancel()}
+let tok=0,extra=[];function halt(){try{src&&src.stop()}catch(e){}src=null;extra.forEach(x=>{try{x.stop()}catch(e){}});extra=[]}let micCancel=null,micHide=null;document.addEventListener('visibilitychange',()=>{if(document.hidden&&micHide)micHide()});function stop(){tok++;halt();if(micCancel)micCancel()}
 /* play several buffer segments at once: [{b,off,len,pan,at}] */
 function playB(P){ctx();const me=++tok;halt();const t0=ac.currentTime+.06;return Promise.all(P.map(p=>new Promise(r=>{const x=ac.createBufferSource();x.buffer=p.b;let n=x;if(p.pan&&ac.createStereoPanner){n=ac.createStereoPanner();n.pan.value=p.pan;x.connect(n)}n.connect(ac.destination);x.onended=()=>r(me===tok);extra.push(x);x.start(t0+(p.at||0),Math.max(0,p.off),Math.max(.05,p.len))}))).then(a=>a.every(Boolean))}
 async function play(f,c){ctx();const me=++tok;halt();const b=await load(f);if(me!==tok)return false;return new Promise(r=>{src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.onended=()=>r(me===tok);src.start(0,c[0],c[1])})}
@@ -237,19 +237,19 @@ if(!hasMic){rb.hidden=true;q('.hmw').hidden=true;q('.rhelp').textContent='This b
 let phase=0,stream=null,mr=null,keep=false;
 const setB=()=>{rb.textContent=phase===2?'■ Stop':phase===1?'Cancel':'● Record';rb.classList.toggle('live',phase===2);rb.setAttribute('aria-label',phase===2?'Stop recording':phase===1?'Cancel this take':'Record a take with the microphone');lv.hidden=phase!==2};
 function drop(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;sess('playback')}}
-function end(save){keep=save;micCancel=null;const r=mr;mr=null;phase=0;setB();if(r&&r.state!=='inactive')r.stop();else drop()}
+function end(save){keep=save;micCancel=micHide=null;const r=mr;mr=null;phase=0;setB();if(r&&r.state!=='inactive')r.stop();else drop()}
 rb.onclick=async()=>{if(phase===2){end(true);return}if(phase===1){end(false);stop();msg('');return}
 stop();q('.res').hidden=true;
 try{sess('play-and-record');stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}})}
 catch(e){sess('playback');stream=null;msg(e&&e.name==='NotAllowedError'?'The page wasn’t allowed to use the microphone. Allow it in your browser’s settings for this site and tap Record again, or use one of the other ways below.':'The microphone couldn’t start. Use one of the other ways below.');q('.alt').open=true;return}
-micCancel=()=>end(false);
-if(q('.hm').checked){phase=1;setB();msg('Listen…');try{const m=await M(),A=await measure(m.b,m.off,m.len);if(phase!==1)return;const ok=await playB([{b:m.b,off:(m.off||0)+A.start,len:A.dur}]);if(!ok||phase!==1)return}catch(e){end(false);fail(e);return}}
+micCancel=()=>{end(false);msg('')};micHide=()=>end(phase===2);
+if(q('.hm').checked){phase=1;setB();msg('Listen…');try{const m=await M(),A=await measure(m.b,m.off,m.len);if(phase!==1)return;const ok=await playB([{b:m.b,off:(m.off||0)+A.start,len:A.dur}]);if(!ok||phase!==1)return;await wait(1000*Math.min(.4,(ac.outputLatency||ac.baseLatency||0)+.12));if(phase!==1)return}catch(e){end(false);fail(e);return}}
 const chunks=[],ac0=ctx(),sn=ac0.createMediaStreamSource(stream),an=ac0.createAnalyser();an.fftSize=1024;sn.connect(an);const fb=new Float32Array(an.fftSize);
 try{mr=new MediaRecorder(stream)}catch(e){sn.disconnect();end(false);msg('This browser couldn’t record here. Use one of the other ways below.');q('.alt').open=true;return}
 const me_=mr;me_.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
 me_.onstop=()=>{sn.disconnect();drop();if(!keep){return}const blob=new Blob(chunks,{type:me_.mimeType||(chunks[0]&&chunks[0].type)||''});if(!blob.size){msg('Nothing was recorded. Try again.');return}take(()=>decode(blob))};
 phase=2;setB();me_.start(250);const t0=performance.now();
-const tick=()=>{if(mr!==me_)return;an.getFloatTimeDomainData(fb);let pk=0;for(let i=0;i<fb.length;i++){const v=Math.abs(fb[i]);if(v>pk)pk=v}q('.lvl i').style.width=Math.min(100,Math.sqrt(pk)*100)+'%';const sec=(performance.now()-t0)/1000;msg('Recording… '+Math.floor(sec)+' s. Tap Stop when you’ve said the line.');if(sec>=20){end(true);return}requestAnimationFrame(tick)};tick()};
+const iv=setInterval(()=>{if(mr!==me_){clearInterval(iv);return}an.getFloatTimeDomainData(fb);let pk=0;for(let i=0;i<fb.length;i++){const v=Math.abs(fb[i]);if(v>pk)pk=v}q('.lvl i').style.width=Math.min(100,Math.sqrt(pk)*100)+'%';const sec=(performance.now()-t0)/1000;msg('Recording… '+Math.floor(sec)+' s. Tap Stop when you’ve said the line.');if(sec>=20)end(true)},100)};
 function show1(long){const m=mo.A,u=me.A,d=me.b.getChannelData(0),s0=Math.round(u.start*me.b.sampleRate),s1=Math.min(d.length,Math.round(u.end*me.b.sampleRate));let pk=0,cl=0;for(let i=s0;i<s1;i++){const v=Math.abs(d[i]);if(v>pk)pk=v;if(v>.99)cl++}
 const w=[];if(long)w.push('Only the first 20 seconds were used. Keep a take to the one line.');if(pk<.02)w.push('Your take is very quiet. Hold the phone closer.');if(cl>(s1-s0)*.002)w.push('Your take is clipped, which distorts it. Hold the phone a little further away.');msg(w.join(' '));
 const r=u.dur/m.dur,p=Math.round(Math.abs(r-1)*100);q('.meas').textContent=`Model ${m.dur.toFixed(1)} s, you ${u.dur.toFixed(1)} s. `+(p<10?'About the same length.':r>1?`You took ${p}% longer.`:`You took ${p}% less time.`)+' The edges are found automatically, so treat small differences loosely.';
