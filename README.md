@@ -6,6 +6,7 @@ This copy runs outside claude.ai so the Shadow tab can use the microphone direct
 
 - **Record** takes one tap. With "Play the model first" ticked, you hear the line and recording starts as soon as it ends. Tap **Stop** when you've said it, or it stops by itself after 20 seconds.
 - Recording asks the browser to switch off echo cancelling, noise reduction and automatic volume, so the pitch line shows your voice as you said it.
+- After a take, your pitch and loudness are lined up with the model's by matching the sounds (dynamic time warping), so each of your syllables sits under the model's even if you dragged or rushed part of the line. A switch shows the plain stretched view instead.
 - Takes stay in the browser tab. Nothing is uploaded, and the page has no account or server.
 - The camera, phone recorder and file options are still there under "Other ways to record".
 
