@@ -82,6 +82,8 @@
     if (!n) return null;
     let { a, z, top } = span(db, take);
     a = Math.max(0, a - 5); z = Math.min(n - 1, z + 5);
+    // the core of the line with stray edge sounds left out, used only for lining up
+    const cs = take ? { a, z } : span(db, true), ca = Math.max(a, cs.a - (take ? 0 : 5)), cz = Math.min(z, cs.z + (take ? 0 : 5));
     // pitch only where a frame could count as voiced (quiet frames never do)
     const hz = new Float32Array(n), ap = new Float32Array(n).fill(1), d = new Float32Array(TMAX + 2);
     for (let f = take ? a : 0; f <= (take ? z : n - 1); f++) if (db[f] > top - 35) { const r = yin(x, f, d); hz[f] = r[0]; ap[f] = r[1]; }
@@ -119,7 +121,7 @@
     let vs = 0; for (let f = a; f <= z; f++) vs += v[f];
     return {
       hop: HOP / SR, start: a * HOP / SR, end: (z * HOP + WIN) / SR, dur: (z - a) * HOP / SR + WIN / SR,
-      a, z, st: s, env, hz, voiced: v, medHz: med, voicedFrac: vs / (z - a + 1), n
+      a, z, st: s, env, hz, voiced: v, medHz: med, voicedFrac: vs / (z - a + 1), n, mf: mfcc(x, a, z, db, top), ca, cz
     };
   }
 
@@ -134,6 +136,112 @@
     return best / SR;
   }
 
-  const api = { SR, analyse, quietNear, median };
+
+  // ---- Sound features (MFCC) for lining a take up with the model ----
+  const NFFT = 512, NMEL = 26, NCEP = 13, FW = 400;
+  const hamm = Float32Array.from({ length: FW }, (_, i) => 0.54 - 0.46 * Math.cos(2 * Math.PI * i / (FW - 1)));
+  const mel = h => 2595 * Math.log10(1 + h / 700), imel = m => 700 * (10 ** (m / 2595) - 1);
+  const FB = (() => { // triangular mel filters, 80 Hz to 7.6 kHz
+    const lo = mel(80), hi = mel(7600), pts = [];
+    for (let k = 0; k < NMEL + 2; k++) pts.push(Math.floor((NFFT + 1) * imel(lo + (hi - lo) * k / (NMEL + 1)) / SR));
+    return Array.from({ length: NMEL }, (_, m) => { const w = new Float32Array(NFFT / 2 + 1);
+      for (let b = pts[m]; b < pts[m + 1]; b++) w[b] = (b - pts[m]) / Math.max(1, pts[m + 1] - pts[m]);
+      for (let b = pts[m + 1]; b <= pts[m + 2]; b++) w[b] = (pts[m + 2] - b) / Math.max(1, pts[m + 2] - pts[m + 1]);
+      return w; });
+  })();
+  const DCT = Array.from({ length: 12 }, (_, c) => Float32Array.from({ length: NMEL }, (_, m) => Math.cos(Math.PI * (c + 1) * (m + 0.5) / NMEL)));
+  function fft(re, im) { // in place, radix 2
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+      for (let i = 0; i < n; i += len) { let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) { const p = i + k, q = p + len / 2, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } }
+    }
+  }
+  // 12 cepstra per frame for frames a..z (centred like the pitch frames), each
+  // normalised over the span so microphone and voice colour matter less, plus
+  // loudness below the peak, so pauses line up with pauses
+  function mfcc(x, a, z, db, top) {
+    const n = z - a + 1, out = new Float32Array(n * NCEP), re = new Float32Array(NFFT), im = new Float32Array(NFFT), e = new Float32Array(NMEL);
+    for (let f = 0; f < n; f++) {
+      const o = (a + f) * HOP + WIN / 2 - FW / 2;
+      re.fill(0); im.fill(0);
+      for (let j = 0; j < FW; j++) re[j] = (x[o + j] - 0.97 * (x[o + j - 1] || 0)) * hamm[j];
+      fft(re, im);
+      for (let m = 0; m < NMEL; m++) { let s = 0; const w = FB[m]; for (let b = 0; b <= NFFT / 2; b++) if (w[b]) s += w[b] * (re[b] * re[b] + im[b] * im[b]); e[m] = Math.log(s + 1e-10); }
+      for (let c = 0; c < 12; c++) { let s = 0; for (let m = 0; m < NMEL; m++) s += DCT[c][m] * e[m]; out[f * NCEP + c] = s; }
+      out[f * NCEP + 12] = Math.max(-30, db[a + f] - top) / 6;
+    }
+    for (let c = 0; c < 12; c++) {
+      let mu = 0, v = 0; for (let f = 0; f < n; f++) mu += out[f * NCEP + c]; mu /= n;
+      for (let f = 0; f < n; f++) v += (out[f * NCEP + c] - mu) ** 2; const sd = Math.sqrt(v / n) || 1;
+      for (let f = 0; f < n; f++) out[f * NCEP + c] = (out[f * NCEP + c] - mu) / sd;
+    }
+    return out;
+  }
+
+  // Dynamic time warping of take B onto model A (both analyse() results).
+  // Either end may skip up to 0.6 s (at most 15% of the shorter one) of the other
+  // recording (a breath, a click, a stray sound in a clip), so the two edges don't
+  // have to be forced together.
+  // Returns, for every model frame a..z, the take frame it lines up with (NaN where
+  // the model has sound the take was not matched to), and the mean frame distance
+  // along the path (lower = the two sound more alike).
+  function align(A, B) {
+    const ao = A.ca - A.a, bo = B.ca - B.a, N = A.cz - A.ca + 1, M = B.cz - B.ca + 1;
+    if (!A.mf || !B.mf || N < 5 || M < 5) return null;
+    const X = A.mf.subarray(ao * NCEP), Y = B.mf.subarray(bo * NCEP);
+    // tuned on the app's clips: a wider band let different speakers' alignments wander
+    const band = Math.max(25, Math.ceil(0.25 * Math.max(N, M))), INF = 1e30, SL = Math.min(60, Math.round(0.15 * Math.min(N, M)));
+    const D = new Float64Array(N * M).fill(INF), L = new Int32Array(N * M);
+    const d = (i, j) => { let s = 0; for (let c = 0; c < NCEP; c++) { const v = X[i * NCEP + c] - Y[j * NCEP + c]; s += v * v; } return Math.sqrt(s); };
+    // the band follows the diagonal between the ends, widened by the slack
+    for (let i = 0; i < N; i++) {
+      const jc = i * (M - 1) / Math.max(1, N - 1), j0 = Math.max(0, Math.floor(jc - band - SL)), j1 = Math.min(M - 1, Math.ceil(jc + band + SL));
+      for (let j = j0; j <= j1; j++) {
+        const c = d(i, j);
+        // a path may start fresh anywhere in the slack at the start of either edge
+        let best = (!i && j < SL) || (!j && i < SL) ? 2 * c : INF, len = best < INF ? 2 : 0;
+        // symmetric steps; a diagonal step counts twice so paths of any shape compare fairly
+        if (i && j && D[(i - 1) * M + j - 1] + 2 * c < best) { best = D[(i - 1) * M + j - 1] + 2 * c; len = L[(i - 1) * M + j - 1] + 2; }
+        if (i && D[(i - 1) * M + j] + c < best) { best = D[(i - 1) * M + j] + c; len = L[(i - 1) * M + j] + 1; }
+        if (j && D[i * M + j - 1] + c < best) { best = D[i * M + j - 1] + c; len = L[i * M + j - 1] + 1; }
+        D[i * M + j] = best; L[i * M + j] = len;
+      }
+    }
+    // end at the best place within the slack of either far edge, judged per step
+    let ei = N - 1, ej = M - 1, ec = INF;
+    for (let i = Math.max(0, N - SL); i < N; i++) { const k = i * M + M - 1; if (L[k] && D[k] / L[k] < ec) { ec = D[k] / L[k]; ei = i; ej = M - 1; } }
+    for (let j = Math.max(0, M - SL); j < M; j++) { const k = (N - 1) * M + j; if (L[k] && D[k] / L[k] < ec) { ec = D[k] / L[k]; ei = N - 1; ej = j; } }
+    if (ec >= INF) return null;
+    const lo = new Int32Array(N).fill(M), hi = new Int32Array(N).fill(-1);
+    let i = ei, j = ej;
+    for (;;) {
+      if (j < lo[i]) lo[i] = j; if (j > hi[i]) hi[i] = j;
+      const k = i * M + j;
+      if (L[k] === 2 && (!i || !j)) break; // the path started here
+      const dg = i && j ? D[k - M - 1] : INF, up = i ? D[k - M] : INF, lf = j ? D[k - 1] : INF;
+      if (dg <= up && dg <= lf) { i--; j--; } else if (up <= lf) i--; else j--;
+    }
+    const map = new Float32Array(A.z - A.a + 1).fill(NaN);
+    for (let k = 0; k < N; k++) if (hi[k] >= 0) map[ao + k] = B.ca + (lo[k] + hi[k]) / 2;
+    return { map, cost: ec };
+  }
+
+  // The take's pitch and loudness redrawn on the model's frames
+  function warp(A, B, al) {
+    const n = A.n, st = new Float32Array(n).fill(NaN), env = new Float32Array(n);
+    for (let k = 0; k <= A.z - A.a; k++) {
+      const p = al.map[k];
+      if (isNaN(p)) continue;
+      const j = Math.round(p);
+      st[A.a + k] = B.st[j]; env[A.a + k] = B.env[j];
+    }
+    return { ...B, a: A.a, z: A.z, n, st, env };
+  }
+
+  const api = { SR, analyse, quietNear, median, align, warp };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else g.Prosody = api;
 })(typeof self !== 'undefined' ? self : this);
