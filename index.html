@@ -200,8 +200,9 @@ studio($('sf'),async()=>{const[f,c]=sc();return{key:f+c,b:await load(f),off:c[0]
 const say=t=>$('sst').textContent=t;
 const RB=[['sgr','Guided round'],['sec','Echo ×3'],['slo','Talk-along loop'],['sbk','Build from the end']];
 function busy(id){RB.forEach(([b,l])=>$(b).textContent=b===id?'Stop':l)}
-const runner=(id,fn)=>$(id).onclick=async()=>{if($(id).textContent==='Stop'){loop++;stop();busy(null);say('');return}const me=++loop;busy(id);try{await fn(me)}catch(e){fail()}if(me===loop)busy(null)};
-$('spl').onclick=()=>{loop++;busy(null);say('');play(...sc()).catch(fail)};
+const unrec=()=>{if(micCancel)micCancel()};
+const runner=(id,fn)=>$(id).onclick=async()=>{unrec();if($(id).textContent==='Stop'){loop++;stop();busy(null);say('');return}const me=++loop;busy(id);try{await fn(me)}catch(e){fail()}if(me===loop)busy(null)};
+$('spl').onclick=()=>{unrec();loop++;busy(null);say('');play(...sc()).catch(fail)};
 const echo=async(me,f,c,n,msg)=>{for(let i=0;i<n;i++){say(msg||'Listen');if(!await play(f,c)||me!==loop)return 0;say('Your turn');await wait(c[1]*1000+700);if(me!==loop)return 0}return 1};
 runner('sec',async me=>{if(await echo(me,...sc(),3)){say('Three done.');mark('shadow')}});
 runner('slo',async me=>{say('Talk along, just behind the voice');while(me===loop){const[f,c]=sc();if(!await play(f,c))break;await wait(450)}});
@@ -266,8 +267,8 @@ $('own').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(ov.src)URL
 try{if(f.size>120e6)throw 0;ob=await decode(f);$('ost').max=Math.max(0,ob.duration-1).toFixed(1);$('ost').value=0;$('oln').value=Math.min(4,Math.max(1,Math.floor(ob.duration*2)/2));$('om').textContent='';$('op').hidden=false;pupd()}catch(x){$('om').textContent='This browser can’t cut parts from that file, so use the player above to loop and shadow it.'}};
 $('or').onclick=()=>{sp=sp===1?.75:sp===.75?.6:1;ov.playbackRate=sp;ov.preservesPitch=true;$('or').textContent='Speed '+sp+'×'};
 const opart=()=>{const p=part();return[{b:p.b,off:p.off,len:p.len}]};
-$('opl').onclick=()=>{ov.pause();loop++;playB(opart()).catch(fail)};
-$('olp').onclick=async()=>{if($('olp').textContent==='Stop'){loop++;stop();$('olp').textContent='Loop part';return}ov.pause();const me=++loop;$('olp').textContent='Stop';try{while(me===loop){if(!await playB(opart()))break;await wait(450)}}catch(e){fail()}$('olp').textContent='Loop part'};
-$('oec').onclick=async()=>{ov.pause();const me=++loop;try{for(let i=0;i<3;i++){if(!await playB(opart())||me!==loop)return;await wait(part().len*1000+700);if(me!==loop)return}mark('shadow')}catch(e){fail()}};
+$('opl').onclick=()=>{unrec();ov.pause();loop++;playB(opart()).catch(fail)};
+$('olp').onclick=async()=>{unrec();if($('olp').textContent==='Stop'){loop++;stop();$('olp').textContent='Loop part';return}ov.pause();const me=++loop;$('olp').textContent='Stop';try{while(me===loop){if(!await playB(opart()))break;await wait(450)}}catch(e){fail()}$('olp').textContent='Loop part'};
+$('oec').onclick=async()=>{unrec();ov.pause();const me=++loop;try{for(let i=0;i<3;i++){if(!await playB(opart())||me!==loop)return;await wait(part().len*1000+700);if(me!==loop)return}mark('shadow')}catch(e){fail()}};
 show(location.hash.slice(1)||'today',0);
 }</script></body></html>
