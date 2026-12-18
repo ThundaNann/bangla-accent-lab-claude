@@ -214,7 +214,7 @@ $('ssl').onclick=()=>{slow=slow?0:1;sent();$('spl').click()};$('shd').onclick=()
 $('sl').innerHTML=S.map((s,i)=>`${i===0?'<h3>Everyday phrases, real speakers</h3>':s.x&&s.f!==S[i-1].f?'<h3 style="margin-top:22px">Full sentences, real speakers</h3>':!s.x&&S[i-1].x?'<h3 style="margin-top:22px">More phrases, computer voices</h3>':''}<button id="s-${i}"><b>${s.b}</b><br><span class="s">${s.g}</span></button>`).join('');S.forEach((s,i)=>$('s-'+i).onclick=()=>{si=i;sent();scrollTo(0,0)});
 /* ---------- record and compare ---------- */
 async function to16(x,sr){if(sr===Prosody.SR)return x;const O=window.OfflineAudioContext||window.webkitOfflineAudioContext,o=new O(1,Math.ceil(x.length*Prosody.SR/sr),Prosody.SR),b=o.createBuffer(1,x.length,sr);b.getChannelData(0).set(x);const s=o.createBufferSource();s.buffer=b;s.connect(o.destination);s.start();return(await o.startRendering()).getChannelData(0)}
-const MC=new Map();
+const MC=new WeakMap();
 async function measure(b,off,len,opt){let m=MC.get(b);if(!m)MC.set(b,m=new Map());const id=off.toFixed(3)+'/'+len.toFixed(3)+(opt&&opt.take?'/t':'');if(m.has(id))return m.get(id);const sr=b.sampleRate,x=b.getChannelData(0).slice(Math.round(off*sr),Math.round((off+len)*sr));const r=Prosody.analyse(await to16(x,sr),opt);m.set(id,r);return r}
 const decode=f=>f.arrayBuffer().then(a=>new Promise((y,n)=>ctx().decodeAudioData(a,y,n)));
 const colr=v=>{const e=document.createElement('i');e.style.color=v;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c};
