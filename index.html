@@ -117,8 +117,18 @@ function ctx(){ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(a
 const load=f=>buf[f]||(buf[f]=fetch('audio/'+f+'.mp3').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new Promise((y,n)=>ctx().decodeAudioData(b,y,n))).catch(e=>{delete buf[f];throw e}));
 let tok=0,extra=[];function halt(){try{src&&src.stop()}catch(e){}src=null;extra.forEach(x=>{try{x.stop()}catch(e){}});extra=[]}let micCancel=null,micHide=null;document.addEventListener('visibilitychange',()=>{if(document.hidden&&micHide)micHide()});function stop(){tok++;halt();if(micCancel)micCancel()}
 /* play several buffer segments at once: [{b,off,len,pan,at}] */
-function playB(P){ctx();const me=++tok;halt();const t0=ac.currentTime+.06;return Promise.all(P.map(p=>new Promise(r=>{const x=ac.createBufferSource();x.buffer=p.b;let n=x;if(p.pan&&ac.createStereoPanner){n=ac.createStereoPanner();n.pan.value=p.pan;x.connect(n)}n.connect(ac.destination);x.onended=()=>r(me===tok);extra.push(x);x.start(t0+(p.at||0),Math.max(0,p.off),Math.max(.05,p.len))}))).then(a=>a.every(Boolean))}
-async function play(f,c){ctx();const me=++tok;halt();const b=await load(f);if(me!==tok)return false;return new Promise(r=>{src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.onended=()=>r(me===tok);src.start(0,c[0],c[1])})}
+/* loudness: every clip and take is brought to the same speech level (louder than the files),
+   with a limiter after it so peaks never clip. Gain is +12 dB at most, so silence isn't pumped up. */
+const TARGET=-12,LV=new WeakMap();
+function gainFor(b,off,len){let m=LV.get(b);if(!m)LV.set(b,m=new Map());const k=off.toFixed(3)+'/'+len.toFixed(3);if(m.has(k))return m.get(k);
+const d=b.getChannelData(0),sr=b.sampleRate,a=Math.max(0,Math.round(off*sr)),z=Math.min(d.length,Math.round((off+len)*sr)),F=Math.round(sr*.02),e=[];
+for(let i=a;i+F<=z;i+=F){let q=0;for(let j=i;j<i+F;j++)q+=d[j]*d[j];e.push(q/F)}e.sort((x,y)=>y-x);const h=e.slice(0,Math.max(1,e.length>>1)),L=10*Math.log10(h.reduce((x,y)=>x+y,0)/Math.max(1,h.length)+1e-12);
+const g=Math.pow(10,Math.max(-6,Math.min(12,TARGET-L))/20);m.set(k,g);return g}
+function outChain(c){const k=c.createDynamicsCompressor(),t=c.createGain();k.threshold.value=-10;k.knee.value=4;k.ratio.value=20;k.attack.value=.001;k.release.value=.12;t.gain.value=.89;k.connect(t);t.connect(c.destination);return k}
+let OUT=null;const out=()=>OUT&&OUT.context===ac?OUT:(OUT=outChain(ac));
+function voice(x,b,off,len){const g=ac.createGain();g.gain.value=gainFor(b,off,len);x.connect(g);return g}
+function playB(P){ctx();const me=++tok;halt();const t0=ac.currentTime+.06;return Promise.all(P.map(p=>new Promise(r=>{const x=ac.createBufferSource();x.buffer=p.b;let n=voice(x,p.b,Math.max(0,p.off),Math.max(.05,p.len));if(p.pan&&ac.createStereoPanner){const pn=ac.createStereoPanner();pn.pan.value=p.pan;n.connect(pn);n=pn}n.connect(out());x.onended=()=>r(me===tok);extra.push(x);x.start(t0+(p.at||0),Math.max(0,p.off),Math.max(.05,p.len))}))).then(a=>a.every(Boolean))}
+async function play(f,c){ctx();const me=++tok;halt();const b=await load(f);if(me!==tok)return false;return new Promise(r=>{src=ac.createBufferSource();src.buffer=b;voice(src,b,c[0],c[1]).connect(out());src.onended=()=>r(me===tok);src.start(0,c[0],c[1])})}
 /* pool: every clip of word k in pair p; held picks the speakers kept back for the new-voice check */
 const FN=u=>u==='T'?'gt':u;
 const pool=(u,p,k,held)=>{const x=U[u].p[p];if(x.r)return x.r[k].filter(c=>!!c[2]===!!held).map(c=>['r-'+FN(u),c]);return x.c[k].map((c,v)=>c&&(v===3)===!!held?[FN(u),c]:0).filter(Boolean)};
