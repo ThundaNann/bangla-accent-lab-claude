@@ -5,6 +5,9 @@ A phone-first practice page for sounding closer to standard Dhaka Bangla: ear dr
 This copy runs outside claude.ai so the Shadow tab can use the microphone directly:
 
 - **Record** takes one tap. With "Play the model first" ticked, you hear the line and recording starts as soon as it ends. Tap **Stop** when you've said it, or it stops by itself after 20 seconds.
+- **Three ways to record:** hear it first (the model plays, then you speak), **talk over it** (overlap shadowing: the model plays in your headphones while you speak along, and the mic is captured in the same audio clock so the timing is known), or just record.
+- After an overlap take the app shows how far behind the model you were along the line, and checks whether the model leaked into the take through the speaker (it then says so and doesn't measure the gap).
+- Every take gets a **sound picture**: the model's and your spectrograms laid over each other, pink for the model, green for you, white where both have sound.
 - Recording asks the browser to switch off echo cancelling, noise reduction and automatic volume, so the pitch line shows your voice as you said it.
 - After a take, your pitch and loudness are lined up with the model's by matching the sounds (dynamic time warping), so each of your syllables sits under the model's even if you dragged or rushed part of the line. A switch shows the plain stretched view instead.
 - **Daily lines** (the Shadow step on Today): three real lines at a time, each for about five practice days. Each day is a cold take, a practice round that gets harder as the days go on, and a final take. On the last day you hear your day-1 cold take against today's.

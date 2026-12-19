@@ -185,8 +185,6 @@
 
   // ---- Sound picture: log mel spectrogram, 64 bands from 100 Hz to 7.6 kHz ----
   const NB = 64;
-  // band edges scaled by alpha: alpha > 1 reads a voice whose resonances sit higher
-  // (a shorter vocal tract) as if it were the reference voice
   function bands(alpha) {
     const lo = mel(100), hi = mel(7600), e = [];
     for (let k = 0; k < NB + 2; k++) e.push(imel(lo + (hi - lo) * k / (NB + 1)) * alpha * NFFT / SR);
@@ -202,18 +200,6 @@
     for (const f of fr) for (let m = 0; m < NB; m++) { const w = F[m]; let s = 0; for (let i = 0; i < w.length; i += 2) s += w[i + 1] * A.pw[f * NB2 + w[i]]; out[f * NB + m] = 10 * Math.log10(s + 1e-10); }
     return out;
   }
-  // A rough allowance for voice size: the band scaling (0.8 to 1.25) that makes B's average
-  // voiced spectrum most like A's. It shifts where the bands sit; it doesn't change the sounds.
-  function voiceScale(A, B) {
-    const vf = X => { const r = []; for (let k = 0; k <= X.z - X.a; k++) if (X.voiced[X.a + k]) r.push(k); return r; };
-    const mean = (X, al, fr) => { const S = specgram(X, al, fr), v = new Float64Array(NB); for (const f of fr) for (let m = 0; m < NB; m++) v[m] += S[f * NB + m] / fr.length; return v; };
-    const fa = vf(A), fb = vf(B); if (fa.length < 10 || fb.length < 10) return 1;
-    const ma = mean(A, 1, fa), corr = (x, y) => { let mx = 0, my = 0; for (let i = 0; i < NB; i++) { mx += x[i]; my += y[i]; } mx /= NB; my /= NB; let sxy = 0, sx = 0, sy = 0; for (let i = 0; i < NB; i++) { sxy += (x[i] - mx) * (y[i] - my); sx += (x[i] - mx) ** 2; sy += (y[i] - my) ** 2; } return sxy / Math.sqrt(sx * sy + 1e-12); };
-    let best = 1, bc = -2;
-    for (let k = -10; k <= 10; k++) { const al = Math.pow(1.25, k / 10), c = corr(ma, mean(B, al, fb)); if (c > bc + 1e-9) { bc = c; best = al; } }
-    return best;
-  }
-
   // ---- Shadowing lag: how far behind the model the take was, along the model's line ----
   // t0 is the time in B's recording when the model's sound at A.start reached the ear.
   // Returns seconds per model frame (NaN where the model has no pitch or no match),
@@ -313,6 +299,6 @@
     return { ...B, a: A.a, z: A.z, n, st, env };
   }
 
-  const api = { SR, analyse, quietNear, median, align, warp, specgram, voiceScale, leak, lags, NB };
+  const api = { SR, analyse, quietNear, median, align, warp, specgram, leak, lags, NB };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else g.Prosody = api;
 })(typeof self !== 'undefined' ? self : this);
