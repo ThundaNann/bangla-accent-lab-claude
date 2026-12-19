@@ -121,7 +121,7 @@
     let vs = 0; for (let f = a; f <= z; f++) vs += v[f];
     return {
       hop: HOP / SR, start: a * HOP / SR, end: (z * HOP + WIN) / SR, dur: (z - a) * HOP / SR + WIN / SR,
-      a, z, st: s, env, hz, voiced: v, medHz: med, voicedFrac: vs / (z - a + 1), n, mf: mfcc(x, a, z, db, top), ca, cz
+      a, z, st: s, env, hz, voiced: v, medHz: med, voicedFrac: vs / (z - a + 1), n, ...mfcc(x, a, z, db, top), ca, cz
     };
   }
 
@@ -164,12 +164,13 @@
   // normalised over the span so microphone and voice colour matter less, plus
   // loudness below the peak, so pauses line up with pauses
   function mfcc(x, a, z, db, top) {
-    const n = z - a + 1, out = new Float32Array(n * NCEP), re = new Float32Array(NFFT), im = new Float32Array(NFFT), e = new Float32Array(NMEL);
+    const n = z - a + 1, out = new Float32Array(n * NCEP), re = new Float32Array(NFFT), im = new Float32Array(NFFT), e = new Float32Array(NMEL), NB2 = NFFT / 2 + 1, pw = new Float32Array(n * NB2);
     for (let f = 0; f < n; f++) {
       const o = (a + f) * HOP + WIN / 2 - FW / 2;
       re.fill(0); im.fill(0);
       for (let j = 0; j < FW; j++) re[j] = (x[o + j] - 0.97 * (x[o + j - 1] || 0)) * hamm[j];
       fft(re, im);
+      for (let b = 0; b < NB2; b++) pw[f * NB2 + b] = re[b] * re[b] + im[b] * im[b];
       for (let m = 0; m < NMEL; m++) { let s = 0; const w = FB[m]; for (let b = 0; b <= NFFT / 2; b++) if (w[b]) s += w[b] * (re[b] * re[b] + im[b] * im[b]); e[m] = Math.log(s + 1e-10); }
       for (let c = 0; c < 12; c++) { let s = 0; for (let m = 0; m < NMEL; m++) s += DCT[c][m] * e[m]; out[f * NCEP + c] = s; }
       out[f * NCEP + 12] = Math.max(-30, db[a + f] - top) / 6;
@@ -179,7 +180,77 @@
       for (let f = 0; f < n; f++) v += (out[f * NCEP + c] - mu) ** 2; const sd = Math.sqrt(v / n) || 1;
       for (let f = 0; f < n; f++) out[f * NCEP + c] = (out[f * NCEP + c] - mu) / sd;
     }
+    return { mf: out, pw }; // pw: power spectrum per frame (257 bins), kept for the sound picture
+  }
+
+  // ---- Sound picture: log mel spectrogram, 64 bands from 100 Hz to 7.6 kHz ----
+  const NB = 64;
+  // band edges scaled by alpha: alpha > 1 reads a voice whose resonances sit higher
+  // (a shorter vocal tract) as if it were the reference voice
+  function bands(alpha) {
+    const lo = mel(100), hi = mel(7600), e = [];
+    for (let k = 0; k < NB + 2; k++) e.push(imel(lo + (hi - lo) * k / (NB + 1)) * alpha * NFFT / SR);
+    return Array.from({ length: NB }, (_, m) => { const a = e[m], c = e[m + 1], z = e[m + 2], w = [];
+      for (let b = Math.max(0, Math.floor(a)); b <= Math.min(NFFT / 2, Math.ceil(z)); b++) { const v = b < c ? (b - a) / Math.max(1e-6, c - a) : (z - b) / Math.max(1e-6, z - c); if (v > 0) w.push(b, v); }
+      if (!w.length) w.push(Math.min(NFFT / 2, Math.round(c)), 1);
+      return w; });
+  }
+  // dB per frame and band for frames a..z (or only the listed frame offsets)
+  function specgram(A, alpha = 1, only) {
+    const n = A.z - A.a + 1, F = bands(alpha), out = new Float32Array(n * NB).fill(NaN), NB2 = NFFT / 2 + 1;
+    const fr = only || Array.from({ length: n }, (_, k) => k);
+    for (const f of fr) for (let m = 0; m < NB; m++) { const w = F[m]; let s = 0; for (let i = 0; i < w.length; i += 2) s += w[i + 1] * A.pw[f * NB2 + w[i]]; out[f * NB + m] = 10 * Math.log10(s + 1e-10); }
     return out;
+  }
+  // A rough allowance for voice size: the band scaling (0.8 to 1.25) that makes B's average
+  // voiced spectrum most like A's. It shifts where the bands sit; it doesn't change the sounds.
+  function voiceScale(A, B) {
+    const vf = X => { const r = []; for (let k = 0; k <= X.z - X.a; k++) if (X.voiced[X.a + k]) r.push(k); return r; };
+    const mean = (X, al, fr) => { const S = specgram(X, al, fr), v = new Float64Array(NB); for (const f of fr) for (let m = 0; m < NB; m++) v[m] += S[f * NB + m] / fr.length; return v; };
+    const fa = vf(A), fb = vf(B); if (fa.length < 10 || fb.length < 10) return 1;
+    const ma = mean(A, 1, fa), corr = (x, y) => { let mx = 0, my = 0; for (let i = 0; i < NB; i++) { mx += x[i]; my += y[i]; } mx /= NB; my /= NB; let sxy = 0, sx = 0, sy = 0; for (let i = 0; i < NB; i++) { sxy += (x[i] - mx) * (y[i] - my); sx += (x[i] - mx) ** 2; sy += (y[i] - my) ** 2; } return sxy / Math.sqrt(sx * sy + 1e-12); };
+    let best = 1, bc = -2;
+    for (let k = -10; k <= 10; k++) { const al = Math.pow(1.25, k / 10), c = corr(ma, mean(B, al, fb)); if (c > bc + 1e-9) { bc = c; best = al; } }
+    return best;
+  }
+
+  // ---- Shadowing lag: how far behind the model the take was, along the model's line ----
+  // t0 is the time in B's recording when the model's sound at A.start reached the ear.
+  // Returns seconds per model frame (NaN where the model has no pitch or no match),
+  // smoothed over 150 ms.
+  function lags(A, B, al, t0) {
+    const n = A.z - A.a + 1, raw = new Float32Array(n).fill(NaN);
+    for (let k = 0; k < n; k++) { const p = al.map[k]; if (isNaN(p) || !A.voiced[A.a + k]) continue; raw[k] = p * HOP / SR - (t0 + (A.a + k) * HOP / SR - A.start); }
+    const out = Float32Array.from(raw);
+    for (let k = 0; k < n; k++) { if (isNaN(raw[k])) continue; const w = []; for (let j = k - 7; j <= k + 7; j++) if (j >= 0 && j < n && !isNaN(raw[j])) w.push(raw[j]); out[k] = median(w); }
+    return out;
+  }
+
+  // ---- Leak check: how much of the model's own waveform is in a recording ----
+  // Normalised cross-correlation of the raw waveforms, best value within span samples of at.
+  // A speaker leaking the model into the mic gives a clear peak; a person saying the same
+  // words in their own voice gives almost none.
+  function leak(rec, model, at, span) {
+    const L = model.length; if (L < 1600 || rec.length < L / 2) return { r: 0, lag: 0 };
+    let N = 1; while (N < rec.length + L) N <<= 1;
+    const ar = new Float32Array(N), ai = new Float32Array(N), br = new Float32Array(N), bi = new Float32Array(N);
+    // first differences whiten both signals, so low-frequency hum and the pitch of any voice
+    // don't line up by chance; a speaker leaking the model carries little bass anyway
+    for (let t = 1; t < rec.length; t++) ar[t] = rec[t] - rec[t - 1];
+    for (let t = 1; t < L; t++) br[t] = model[t] - model[t - 1];
+    rec = ar.slice(0, rec.length); model = br.slice(0, L);
+    fft(ar, ai); fft(br, bi);
+    for (let k = 0; k < N; k++) { const r = ar[k] * br[k] + ai[k] * bi[k], i = ai[k] * br[k] - ar[k] * bi[k]; ar[k] = r; ai[k] = -i; }
+    fft(ar, ai); // conj(fft(conj X)) = N * ifft(X): ar[lag]/N = sum rec[t + lag] * model[t]
+    let em = 0; for (let t = 0; t < L; t++) em += model[t] * model[t];
+    const cs = new Float64Array(rec.length + 1); for (let t = 0; t < rec.length; t++) cs[t + 1] = cs[t] + rec[t] * rec[t];
+    let best = 0, bl = 0;
+    for (let lag = Math.max(0, Math.round(at - span)); lag <= Math.min(rec.length - 1, Math.round(at + span)); lag++) {
+      const er = cs[Math.min(rec.length, lag + L)] - cs[lag]; if (er <= 0) continue;
+      const r = Math.abs(ar[lag] / N) / Math.sqrt(em * er);
+      if (r > best) { best = r; bl = lag; }
+    }
+    return { r: best, lag: bl };
   }
 
   // Dynamic time warping of take B onto model A (both analyse() results).
@@ -242,6 +313,6 @@
     return { ...B, a: A.a, z: A.z, n, st, env };
   }
 
-  const api = { SR, analyse, quietNear, median, align, warp };
+  const api = { SR, analyse, quietNear, median, align, warp, specgram, voiceScale, leak, lags, NB };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else g.Prosody = api;
 })(typeof self !== 'undefined' ? self : this);
